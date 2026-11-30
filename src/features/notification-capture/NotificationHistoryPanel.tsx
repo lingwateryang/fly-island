@@ -20,13 +20,13 @@ export function NotificationHistoryPanel() {
       <div className="nh-panel__head">
         <span className="nh-panel__title">{t.island.pageNames.history}</span>
         <button className="icon-button" type="button" aria-label={t.messages.clearAll} title={t.messages.clearAll}
-          disabled={items.length === 0} onClick={() => void clearNotificationHistory().then(load)}>
+          disabled={items.filter((h) => !h.filtered).length === 0} onClick={() => void clearNotificationHistory().then(load)}>
           <CheckCheck size={16} strokeWidth={1.5} absoluteStrokeWidth />
         </button>
       </div>
-      {items.length === 0 ? <p className="nh-panel__empty">{t.settings.messageSources.historyEmpty}</p> : (
+      {items.filter((h) => !h.filtered).length === 0 ? <p className="nh-panel__empty">{t.settings.messageSources.historyEmpty}</p> : (
         <div className="nh-panel__list" role="list">
-          {items.map((h) => (
+          {items.filter((h) => !h.filtered).map((h) => (
             <div className="nh-row" key={h.id} role="listitem">
               <div className="nh-row__text">
                 <span className="nh-row__title">{h.title || h.appId}</span>

@@ -29,7 +29,7 @@ export function useIslandNotices(settings: IslandSettings, { mode, isTucked, qui
   const office = useOfficeIm(canPreviewMessages, previewSeconds);
   const telegram = useTelegramNotifications(canPreviewMessages, previewSeconds, true);
   // Capture only records to history; it must not pop the island on its own (Windows may not banner it).
-  const capture = useNotificationCapture(false, previewSeconds);
+  const capture = useNotificationCapture(canPreviewMessages, previewSeconds);
   // Kept while the cursor is on it, and counted as showing, so the island neither opens under the
   // cursor nor slides back mid-read; not in game mode, where clicks pass through it.
   const latest = useLatestPreview(qqNotifications, wechatReminders, pluginPreview, qqMail, office.preview, telegram.preview, capture.preview);

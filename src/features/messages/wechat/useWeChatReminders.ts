@@ -12,7 +12,7 @@ import {
   saveWeChatMessagePreviewEnabled, saveWeChatMinimizedTaskbarHidden, saveWeChatRemindersEnabled,
 } from "./storage";
 import { weChatOpenErrorText } from "./openError";
-import { playCaptureSound } from "../../notification-capture/captureSound";
+import { playCaptureSound, isCaptureBlocked } from "../../notification-capture/captureSound";
 
 const EMPTY_SNAPSHOT: ReminderSnapshot = {
   revision: 0, enabled: false, status: "disabled", pending: false,
@@ -60,9 +60,13 @@ export function useWeChatReminders(canPreview: boolean, { restore = true, previe
           || payload.snapshot.status !== "listening" || !payload.windowVisible || !canPreviewRef.current) {
           setPreviewWindow(null);
         } else if (newlyPending) {
-          setPreviewWindow((previous) => {
-            const receivedAt = Math.max(Date.now(), (previous?.receivedAt ?? 0) + 1);
-            return { receivedAt, expiresAt: receivedAt + previewSecondsRef.current * 1_000 };
+          const item = payload.snapshot.messages[0];
+          void isCaptureBlocked("WeChat", item?.contact ?? "", item?.body ?? "").then((blocked) => {
+            if (blocked) { setPreviewWindow(null); return; }
+            setPreviewWindow((previous) => {
+              const receivedAt = Math.max(Date.now(), (previous?.receivedAt ?? 0) + 1);
+              return { receivedAt, expiresAt: receivedAt + previewSecondsRef.current * 1_000 };
+            });
           });
         }
       });
@@ -154,7 +158,14 @@ export function useWeChatReminders(canPreview: boolean, { restore = true, previe
   useEffect(() => {
     const id = snapshot.messages[0]?.id ?? null;
     if (!soundReady.current) { soundReady.current = true; lastSoundId.current = id; return; }
-    if (snapshot.enabled && snapshot.pending && id && id !== lastSoundId.current) { lastSoundId.current = id; if (getCurrentWindow().label === "main") void playCaptureSound("WeChat"); }
+    if (snapshot.enabled && snapshot.pending && id && id !== lastSoundId.current) {
+      lastSoundId.current = id;
+      const item = snapshot.messages[0];
+      void isCaptureBlocked("WeChat", item?.contact ?? "", item?.body ?? "").then((blocked) => {
+        if (blocked) { setPreviewWindow(null); return; }
+        if (getCurrentWindow().label === "main") void playCaptureSound("WeChat");
+      });
+    }
   }, [snapshot]);
 
   return { snapshot, busy, actionError, clear, setEnabled, setPreviewEnabled, setHideMinimizedTaskbar, openWeChat, preview };

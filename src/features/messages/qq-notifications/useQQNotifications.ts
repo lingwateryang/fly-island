@@ -5,7 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { nextQQPreview, type QQPreviewTiming } from "../qqNotificationTiming";
 import { clearQQNotifications, dismissQQContact, getQQNotificationState, launchQQ, listenQQNotificationsChanged, openQQNotificationSettings, requestQQNotificationAccess, setQQNotificationsEnabled, setQQInterceptWindows, type QQNotificationSnapshot } from "./api";
 import { hasRequestedQQNotificationAccess, isQQInterceptEnabled, isQQNotificationsEnabled, markQQNotificationAccessRequested, saveQQIntercept, saveQQNotificationsEnabled } from "./storage";
-import { playCaptureSound } from "../../notification-capture/captureSound";
+import { playCaptureSound, isCaptureBlocked } from "../../notification-capture/captureSound";
 
 const EMPTY_SNAPSHOT: QQNotificationSnapshot = {
   revision: 0,
@@ -61,10 +61,14 @@ export function useQQNotifications(canPreview: boolean, previewSeconds = 5) {
           return;
         }
         if (payload.newestId) {
-          const receivedAt = Date.now();
-          const { timing, expiresAt } = nextQQPreview(timingRef.current, receivedAt, previewSecondsRef.current);
-          timingRef.current = timing;
-          setPreviewWindow(expiresAt === null ? null : { id: payload.newestId, expiresAt, receivedAt });
+          const item = payload.snapshot.items.find((i) => i.id === payload.newestId);
+          void isCaptureBlocked("QQ", item?.title ?? "", item?.body ?? "").then((blocked) => {
+            if (blocked) { setPreviewWindow(null); return; }
+            const receivedAt = Date.now();
+            const { timing, expiresAt } = nextQQPreview(timingRef.current, receivedAt, previewSecondsRef.current);
+            timingRef.current = timing;
+            setPreviewWindow(expiresAt === null ? null : { id: payload.newestId, expiresAt, receivedAt });
+          });
         }
       });
       if (cancelled) { unlisten(); return; }
@@ -79,7 +83,7 @@ export function useQQNotifications(canPreview: boolean, previewSeconds = 5) {
         await requestQQNotificationAccess();
       }
     })().catch((error: unknown) => {
-      if (!cancelled) setActionError(String(error));
+      if (!cancelled) setActionError(String(error).includes("未能切换到前台") ? null : String(error));
     }).finally(() => {
       if (!cancelled) setBusy(false);
     });
@@ -105,7 +109,7 @@ export function useQQNotifications(canPreview: boolean, previewSeconds = 5) {
       await action();
       return true;
     } catch (error) {
-      setActionError(String(error));
+      setActionError(String(error).includes("未能切换到前台") ? null : String(error));
       return false;
     } finally {
       actionPending.current = false;
@@ -161,7 +165,14 @@ export function useQQNotifications(canPreview: boolean, previewSeconds = 5) {
   useEffect(() => {
     const id = snapshot.items[0]?.id ?? null;
     if (!soundReady.current) { soundReady.current = true; lastSoundId.current = id; return; }
-    if (snapshot.enabled && id && id !== lastSoundId.current) { lastSoundId.current = id; if (getCurrentWindow().label === "main") void playCaptureSound("QQ"); }
+    if (snapshot.enabled && id && id !== lastSoundId.current) {
+      lastSoundId.current = id;
+      const item = snapshot.items[0];
+      void isCaptureBlocked("QQ", item?.title ?? "", item?.body ?? "").then((blocked) => {
+        if (blocked) { setPreviewWindow(null); return; }
+        if (getCurrentWindow().label === "main") void playCaptureSound("QQ");
+      });
+    }
   }, [snapshot]);
   return {
     snapshot, busy, actionError, setEnabled, setIntercept, requestAccess, openSettings, refresh, clear, openQQ,
