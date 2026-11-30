@@ -32,14 +32,8 @@ export function NotificationCaptureSettings() {
   };
   useEffect(() => { reload(); let off: (() => void) | undefined; void listenCaptureChanged(() => { void getNotificationHistory().then(setHistory).catch(() => {}); }).then((u) => { off = u; }); return () => off?.(); }, []);
   const dirty = original !== null && JSON.stringify(original) !== JSON.stringify(draft);
-  const patch = (appId: string, p: Partial<AppRule>) => setDraft((d) => {
-    const ex = d.apps.find((a) => a.appId === appId);
-    const base: AppRule = ex ?? { appId, capture: true, intercept: false, sound: true, keywords: [] };
-    const merged: AppRule = { ...base, ...p };
-    const apps = ex ? d.apps.map((a) => a.appId === appId ? merged : a) : [...d.apps, merged];
-    return { ...d, apps };
-  });
-  const removeApp = (appId: string) => setDraft((d) => ({ ...d, apps: d.apps.filter((a) => a.appId !== appId) }));
+  const patch = (appId: string, p: Partial<AppRule>) => { void patchAppRule(appId, p).then((next) => { setDraft(next); setOriginal(next); }).catch(() => {}); };
+  const removeApp = (appId: string) => { void getCaptureConfig().then((c) => setCaptureConfig({ ...c, apps: c.apps.filter((a) => a.appId !== appId) })).then(reload).catch(() => {}); };
   const save = () => { void setCaptureConfig(draft).then(() => setOriginal(draft)).catch(() => {}); };
   const reset = () => { if (original) setDraft(original); };
   const rules = draft.apps.filter((a) => !isBuiltin(a.appId));
@@ -47,14 +41,14 @@ export function NotificationCaptureSettings() {
   const nameOf = (id: string) => entries.find((e) => e.appId === id)?.name ?? id;
   return (
     <SettingsGroup title={t.captureTitle}>
-      <SettingsToggleRow title={t.captureEnable} checked={draft.enabled} onChange={(enabled) => setDraft((d) => ({ ...d, enabled }))} />
+      <SettingsToggleRow title={t.captureEnable} checked={draft.enabled} onChange={(enabled) => { void getCaptureConfig().then((c) => setCaptureConfig({ ...c, enabled })).then(reload).catch(() => {}); }} />
       {draft.enabled && rules.map((rule) => (
         <div key={rule.appId} className="notification-capture__app">
           <SettingsToggleRow indent title={nameOf(rule.appId)} checked={rule.capture} onChange={(capture) => patch(rule.appId, { capture })} />
           {rule.capture && <SettingsToggleRow indent title={t.captureIntercept} checked={rule.intercept} onChange={(intercept) => patch(rule.appId, { intercept })} />}
           {rule.capture && <SettingsToggleRow indent title={t.captureSound} checked={rule.sound ?? true} onChange={(sound) => patch(rule.appId, { sound })} />}
           {rule.capture && <SettingsRow indent title={t.captureSoundMode} control={<SettingsSelect value={rule.captureSound ?? ""} ariaLabel={t.captureSoundMode} options={[{ value: "", label: t.captureSoundFollow }, { value: "agent", label: t.captureSoundAgent }, { value: "custom", label: t.captureSoundCustom }, { value: "off", label: t.captureSoundOff }]} onChange={(v) => patch(rule.appId, { captureSound: v || undefined })} />} />}
-          {rule.capture && <SettingsRow indent title={t.captureKeywords} control={<textarea className="settings-input settings-input--area" value={(rule.keywords ?? []).join("\n")} placeholder={"keyword1\nkeyword2"} onChange={(e) => patch(rule.appId, { keywords: e.target.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean) })} />} />}
+          {rule.capture && <SettingsRow indent title={t.captureKeywords} control={<KeywordsInput value={rule.keywords ?? []} onCommit={(k) => patch(rule.appId, { keywords: k })} />} />}
           <SettingsRow indent title={nameOf(rule.appId)} control={<SettingsLinkButton onClick={() => removeApp(rule.appId)}>✕</SettingsLinkButton>} />
         </div>
       ))}
@@ -63,7 +57,7 @@ export function NotificationCaptureSettings() {
       {draft.enabled && <SettingsRow title={t.captureSave} control={<><SettingsLinkButton disabled={!dirty} onClick={save}>{t.captureSave}</SettingsLinkButton><SettingsLinkButton disabled={!dirty} onClick={reset}>{t.captureReset}</SettingsLinkButton></>} />}
       <SettingsGroup title={t.historyTitle}>
         <SettingsRow title={t.historyClear} control={<SettingsLinkButton onClick={() => void clearNotificationHistory().then(reload)}>{t.historyClear}</SettingsLinkButton>} />
-        {history.length === 0 ? <p className="notification-capture__empty">{t.historyEmpty}</p> : history.map((h) => (
+        {history.filter((h) => !h.filtered).length === 0 ? <p className="notification-capture__empty">{t.historyEmpty}</p> : history.filter((h) => !h.filtered).map((h) => (
           <SettingsRow key={h.id} title={`${nameOf(h.appId)} · ${h.title || h.appId}`} description={h.body} control={<SettingsLinkButton onClick={() => void removeCaptured(h.id).then(reload)}>✕</SettingsLinkButton>} />
         ))}
       </SettingsGroup>
@@ -82,7 +76,7 @@ export function CaptureKeywords({ appId }: { appId: string }) {
   useEffect(() => { void getCaptureConfig().then(setConfig).catch(() => {}); }, []);
   const rule = config.apps.find((a) => a.appId.toLowerCase() === appId.toLowerCase());
   const save = (keywords: string[]) => { void patchAppRule(appId, { keywords }, true).then(setConfig).catch(() => {}); };
-  return <SettingsRow indent title={t.captureKeywords} control={<textarea className="settings-input settings-input--area" value={(rule?.keywords ?? []).join("\n")} placeholder={"keyword1\nkeyword2"} onChange={(e) => save(e.target.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean))} />} />;
+  return <SettingsRow indent title={t.captureKeywords} control={<KeywordsInput value={rule?.keywords ?? []} onCommit={save} />} />;
 }
 
 export function CaptureIntercept({ appId }: { appId: string }) {
@@ -186,4 +180,17 @@ function AppPicker({ options, nameOf, onPick }: { options: string[]; nameOf: (id
       )}
     </div>
   );
+}
+
+/** Local-controlled keywords textarea: typing never round-trips (no caret jump); commits debounced + on blur. */
+function KeywordsInput({ value, onCommit }: { value: string[]; onCommit: (k: string[]) => void }) {
+  const [text, setText] = useState(value.join("\n"));
+  const focused = useRef(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => { if (!focused.current) setText(value.join("\n")); }, [value]);
+  const commit = (v: string) => onCommit(v.split(/\r?\n/).map((s) => s.trim()));
+  return <textarea className="settings-input settings-input--area" value={text}
+    onFocus={() => { focused.current = true; }}
+    onBlur={(e) => { focused.current = false; window.clearTimeout(timer.current); commit(e.currentTarget.value); }}
+    onChange={(e) => { const v = e.target.value; setText(v); window.clearTimeout(timer.current); timer.current = window.setTimeout(() => commit(v), 400); }} />;
 }

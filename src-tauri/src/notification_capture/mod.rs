@@ -154,6 +154,13 @@ pub fn set_notification_capture_config(app: AppHandle, config: Config) -> Result
             s.applied.push((a.app_id.clone(), banner_on, sound_on));
         }
         s.config = config.clone();
+        for item in s.items.iter_mut() {
+            if let Some(rule) = config.apps.iter().find(|a| a.app_id.eq_ignore_ascii_case(&item.app_id)) {
+                let text = format!("{} {}", item.title, item.body).to_lowercase();
+                item.filtered = rule.keywords.iter().any(|k| !k.trim().is_empty() && text.contains(&k.to_lowercase()));
+            }
+        }
+        save_history(&app, &s.items);
     }
     if let Some(p) = config_path(&app) { let _ = std::fs::write(p, serde_json::to_string(&config).map_err(|e| e.to_string())?); }
     apply_toggles(changes);
